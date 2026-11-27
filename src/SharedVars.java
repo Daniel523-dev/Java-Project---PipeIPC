@@ -261,7 +261,7 @@ public class SharedVars implements AutoCloseable {
         synchronized (syncLock) {
             for (Field f : fields) {
                 if (!f.getName().equals(key)) continue;
-                if (!present.contains(key)) return fallback;
+                if (!fieldActive(f)) return fallback;
                 try { return f.get(this); }
                 catch (IllegalAccessException e) { throw new IllegalStateException(e); }
             }
@@ -272,7 +272,22 @@ public class SharedVars implements AutoCloseable {
     /** Python SharedVars.contains(key) / key in shared_vars. */
     public final boolean contains(String key) {
         Objects.requireNonNull(key, "key");
-        synchronized (syncLock) { return present.contains(key) || backend.contains(key); }
+        synchronized (syncLock) {
+            for (Field f : fields) if (f.getName().equals(key) && fieldActive(f)) return true;
+            return backend.contains(key);
+        }
+    }
+
+    private boolean fieldActive(Field f) {
+        String key = f.getName();
+        if (present.contains(key)) return true;
+        try {
+            Object value = f.get(this);
+            if (!initialized) return value != null || f.getType().isPrimitive();
+            return baseline.containsKey(key) && !same(value, baseline.get(key));
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Detached copy of the currently visible shared variables. */
@@ -282,7 +297,7 @@ public class SharedVars implements AutoCloseable {
             try {
                 for (Field f : fields) {
                     String key = f.getName();
-                    if (present.contains(key)) values.put(key, copy(f.get(this)));
+                    if (fieldActive(f)) values.put(key, copy(f.get(this)));
                     else values.remove(key);
                 }
             } catch (IllegalAccessException e) { throw new IllegalStateException(e); }
