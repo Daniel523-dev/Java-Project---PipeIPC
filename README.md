@@ -19,7 +19,7 @@ Java cannot add arbitrary instance attributes dynamically. Declare the shared va
 public final class RobotState extends SharedVars {
     public volatile Double speed;
     public volatile Boolean enabled;
-    public volatile String mode = "idle";
+    public volatile String mode;
     public volatile Map<String,Object> telemetry;
 
     public RobotState(Client client) {
@@ -37,6 +37,7 @@ Use it like the Python object:
 ```java
 RobotState state = new RobotState(client);
 state.speed = 4.2;
+state.mode = "driving";
 state.enabled = true;
 state.mode = "driving";
 state.telemetry = new LinkedHashMap<>();
@@ -54,7 +55,7 @@ Supported values are booleans, numeric primitives/wrappers, strings, byte arrays
 
 ### Java language differences
 
-Python can create or delete object attributes at runtime (`vars.status = ...`, `del vars.status`). Java cannot alter an object's field layout at runtime, so direct fields must be declared in the subclass at compile time. Use `delete("status")` to remove a shared key; the corresponding Java field is reset to its default value. A reference field that is null at startup is treated as not-yet-set; assign a non-null value to publish it.
+Python can create or delete object attributes at runtime (`vars.status = ...`, `del vars.status`). Java cannot alter an object's field layout at runtime, so direct fields must be declared in the subclass at compile time. Use `delete("status")` to remove a shared key; the corresponding Java field is reset to its default value. A reference field that is null at startup is treated as not-yet-set; assign a non-null value to publish it. Non-null field initializers and assignments made before the first poll are treated as local values, so leave fields null when a new client should first adopt existing remote values.
 
 Use try-with-resources for lifecycle management:
 
