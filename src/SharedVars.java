@@ -88,7 +88,7 @@ public class SharedVars implements AutoCloseable {
     }
 
     private void synchronizeOnce() throws ReflectiveOperationException {
-        Map<String,Object> remote = backend.snapshot();
+        Map<String,Object> remote = initialized ? Collections.emptyMap() : backend.snapshot();
         if (!initialized) {
             for (Field f : fields) {
                 String key = f.getName();
