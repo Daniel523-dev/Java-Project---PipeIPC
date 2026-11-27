@@ -12,6 +12,7 @@ The API follows Python's `pipeipc.SharedVars` behavior:
 - Remote updates are applied to local fields. Local changes win when both sides modify the same key during one sync pass.
 - The polling interval defaults to 0.01 seconds, as in Python.
 - Helpers match the Python API: `get(key)`, `get(key, default)`, `contains(key)`, `snapshot()`, `is_ready()`, `get_revision()`, `last_sync_error()`, and `close()`.
+- `Client.connected()` and `Client.id()` mirror Python client properties; `Server.running()` mirrors the Python server property. Java exposes them as methods.
 
 Java cannot add arbitrary instance attributes dynamically. Declare the shared variables as public fields in a subclass:
 
@@ -39,7 +40,6 @@ RobotState state = new RobotState(client);
 state.speed = 4.2;
 state.mode = "driving";
 state.enabled = true;
-state.mode = "driving";
 state.telemetry = new LinkedHashMap<>();
 state.telemetry.put("voltage", 12.4);
 
