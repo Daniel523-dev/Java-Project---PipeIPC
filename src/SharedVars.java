@@ -136,6 +136,14 @@ public class SharedVars implements AutoCloseable {
         long revision = backend.getRevision();
         if (revision > seenRevision) {
             remote = backend.snapshot();
+            Set<String> fieldNames = new HashSet<>();
+            for (Field f : fields) fieldNames.add(f.getName());
+            for (String key : new ArrayList<>(present))
+                if (!fieldNames.contains(key) && !remote.containsKey(key)) {
+                    present.remove(key);
+                    baseline.remove(key);
+                }
+            present.addAll(remote.keySet());
             for (Field f : fields) {
                 String key = f.getName();
                 if (dirty.contains(key)) continue;
@@ -331,14 +339,14 @@ public class SharedVars implements AutoCloseable {
             Field target = null;
             for (Field f : fields) if (f.getName().equals(key)) { target = f; break; }
             backend.delete(key);
+            present.remove(key);
             if (target != null) {
                 try {
                     Object value = defaultValue(target.getType());
                     target.set(this, value);
                     baseline.put(key, copy(value));
                 } catch (IllegalAccessException e) { throw new IllegalStateException(e); }
-                present.remove(key);
-            }
+            } else baseline.remove(key);
             seenRevision = backend.getRevision();
         }
     }
@@ -359,7 +367,7 @@ public class SharedVars implements AutoCloseable {
         synchronized (syncLock) {
             if (closed) return;
             RuntimeException error = null;
-            try { if (initialized) synchronizeOnce(); }
+            try { synchronizeOnce(); }
             catch (Exception e) {
                 error = e instanceof RuntimeException ? (RuntimeException)e :
                     new IllegalStateException("Final shared-state sync failed", e);
