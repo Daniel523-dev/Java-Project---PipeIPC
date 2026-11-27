@@ -2,10 +2,12 @@ import pipeipc.Client;
 import pipeipc.Message;
 import pipeipc.Server;
 import pipeipc.SharedVars;
+
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+
 public final class JavaExample {
     public static final class State extends SharedVars {
         public volatile Double speed;
@@ -15,6 +17,7 @@ public final class JavaExample {
 
         public State(Client client) { super(client); }
     }
+
     private static void waitUntil(BooleanSupplier test, String description) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
