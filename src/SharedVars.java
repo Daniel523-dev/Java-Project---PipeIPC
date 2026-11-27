@@ -336,6 +336,10 @@ public class SharedVars implements AutoCloseable {
         Objects.requireNonNull(key, "key");
         synchronized (syncLock) {
             ensureOpen();
+            if (!initialized) {
+                try { synchronizeOnce(); }
+                catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+            }
             Field target = null;
             for (Field f : fields) if (f.getName().equals(key)) { target = f; break; }
             backend.delete(key);
