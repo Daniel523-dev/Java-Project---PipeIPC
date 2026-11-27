@@ -7,14 +7,12 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
-
 public final class JavaExample {
     public static final class State extends SharedVars {
         public volatile Double speed;
         public volatile Boolean enabled;
         public volatile String mode;
         public volatile Map<String, Object> status;
-
         public State(Client client) { super(client); }
     }
 
