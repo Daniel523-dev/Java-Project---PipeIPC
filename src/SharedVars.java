@@ -262,7 +262,7 @@ public class SharedVars implements AutoCloseable {
             for (Field f : fields) {
                 if (!f.getName().equals(key)) continue;
                 if (!present.contains(key)) return fallback;
-                try { return copy(f.get(this)); }
+                try { return f.get(this); }
                 catch (IllegalAccessException e) { throw new IllegalStateException(e); }
             }
             return backend.contains(key) ? copy(backend.get(key)) : fallback;
