@@ -17,6 +17,7 @@ public class SharedVars implements AutoCloseable {
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final Object syncLock = new Object();
     private final Map<String,Object> baseline = new LinkedHashMap<>();
+    private final Map<String,Object> fieldDefaults = new LinkedHashMap<>();
     private final Set<String> present = new LinkedHashSet<>();
     private volatile Thread watcher;
     private volatile RuntimeException syncError;
@@ -44,9 +45,13 @@ public class SharedVars implements AutoCloseable {
                     throw new IllegalArgumentException("Duplicate shared field: " + f.getName());
                 validateField(f);
             }
+            for (Field f : fields) fieldDefaults.put(f.getName(), copy(f.get(this)));
         } catch (RuntimeException e) {
             backend.close();
             throw e;
+        } catch (IllegalAccessException e) {
+            backend.close();
+            throw new IllegalStateException("Cannot inspect shared fields", e);
         }
         watcher = new Thread(this::watch, "PipeIPC-SharedVars");
         watcher.setDaemon(true);
@@ -87,10 +92,18 @@ public class SharedVars implements AutoCloseable {
         if (!initialized) {
             for (Field f : fields) {
                 String key = f.getName();
+                Object currentValue = copy(f.get(this));
                 if (remote.containsKey(key)) {
-                    f.set(this, copy(convert(remote.get(key), f.getType())));
+                    // A non-default subclass initializer or immediate assignment
+                    // is treated like a Python attribute assignment after __init__.
+                    if (!same(currentValue, fieldDefaults.get(key))) {
+                        backend.set(key, currentValue);
+                        remote.put(key, copy(currentValue));
+                    } else {
+                        f.set(this, copy(convert(remote.get(key), f.getType())));
+                    }
                 } else {
-                    Object value = copy(f.get(this));
+                    Object value = currentValue;
                     // Java reference fields begin as null. Do not publish that
                     // constructor default before application code initializes them.
                     if (value != null || f.getType().isPrimitive()) {
