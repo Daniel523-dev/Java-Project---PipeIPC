@@ -6,10 +6,12 @@ import java.util.concurrent.TimeUnit;
 
 public final class JavaExample {
     public static final class State extends SharedVars {
-        public volatile Map<String,Object> status;
+        public volatile Double speed;
+        public volatile Boolean enabled;
         public volatile String mode = "idle";
+        public volatile Map<String,Object> status;
         public State(Client client) { super(client); }
-        public State(Client client, double pollInterval) { super(client, pollInterval); }
+        public State(Client client, double pollIntervalSeconds) { super(client, pollIntervalSeconds); }
     }
 
     private static void waitUntil(java.util.function.BooleanSupplier test, String what) throws Exception {
@@ -29,11 +31,15 @@ public final class JavaExample {
                 first.connect();
                 second.connect();
                 try (State a = new State(first); State b = new State(second)) {
+                    a.speed = 0.0;
+                    a.enabled = false;
                     a.status = new LinkedHashMap<>();
                     a.status.put("owner", "first");
                     a.status.put("ready", true);
-                    waitUntil(() -> b.status != null && Boolean.TRUE.equals(b.status.get("ready")),
-                        "first client's shared-variable update");
+                    waitUntil(() -> b.speed != null && b.speed == 0.0 &&
+                        Boolean.FALSE.equals(b.enabled) && b.status != null &&
+                        Boolean.TRUE.equals(b.status.get("ready")),
+                        "initial direct-field update");
 
                     a.status.put("ready", false);
                     a.status.put("history", new ArrayList<String>());
@@ -47,12 +53,12 @@ public final class JavaExample {
                         ((Set<?>)b.status.get("labels")).contains("beta"),
                         "nested map, list, and set mutations");
 
-                    a.status.put("owner", "second");
                     a.status.put("items", new ArrayList<>(List.of(1, 2, 3)));
                     waitUntil(() -> b.status != null && b.status.get("items") instanceof List &&
                         ((List<?>)b.status.get("items")).size() == 3,
                         "in-place nested list update");
 
+                    System.out.println("speed=" + b.speed + ", enabled=" + b.enabled);
                     System.out.println("Shared variables: " + a.snapshot());
                     System.out.println("Ready: " + a.is_ready());
                     System.out.println("Revision: " + a.get_revision());
