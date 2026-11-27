@@ -36,42 +36,35 @@ public final class JavaExample {
                     a.status = new LinkedHashMap<>();
                     a.status.put("owner", "first");
                     a.status.put("ready", true);
-
                     waitUntil(() -> Objects.equals(b.speed, 4.2)
                             && Boolean.TRUE.equals(b.enabled)
                             && "running".equals(b.mode)
                             && b.status != null
                             && Boolean.TRUE.equals(b.status.get("ready")),
                             "initial shared-variable update");
-
                     a.status.put("history", new ArrayList<>(List.of("started")));
                     ((List<String>) a.status.get("history")).add("running");
                     a.status.put("labels", new LinkedHashSet<>(List.of("alpha")));
                     ((Set<String>) a.status.get("labels")).add("beta");
-
                     waitUntil(() -> b.status != null
                             && b.status.get("history") instanceof List
                             && ((List<?>) b.status.get("history")).equals(List.of("started", "running"))
                             && b.status.get("labels") instanceof Set
                             && ((Set<?>) b.status.get("labels")).contains("beta"),
                             "nested map, list, and set mutations");
-
                     AtomicReference<Object> event = new AtomicReference<>();
                     second.on("example.event", (label, value) ->
                             event.set(Arrays.asList(label, value)));
                     first.send("example.event", Map.of("text", "handled by on()"));
                     first.send("example.recv", Map.of("text", "received by recv()"));
-
                     waitUntil(() -> event.get() != null, "on() message callback");
                     Message message = second.recv(5000);
                     if (message == null)
                         throw new IllegalStateException("Timed out waiting for recv()");
                     System.out.println("on(): " + event.get());
                     System.out.println("recv(): " + message);
-
                     a.delete("status");
                     waitUntil(() -> !b.contains("status"), "shared-variable deletion");
-
                     b.status = new LinkedHashMap<>();
                     b.status.put("owner", "second");
                     b.status.put("items", new ArrayList<>(List.of(1)));
@@ -80,7 +73,6 @@ public final class JavaExample {
                             && a.status.get("items") instanceof List
                             && ((List<?>) a.status.get("items")).equals(List.of(1, 2, 3)),
                             "reverse-direction shared-variable update");
-
                     System.out.println("Shared variables: " + a.snapshot());
                     System.out.println("Ready: " + a.is_ready());
                     System.out.println("Revision: " + a.get_revision());
