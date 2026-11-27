@@ -2,7 +2,6 @@ import pipeipc.Client;
 import pipeipc.Message;
 import pipeipc.Server;
 import pipeipc.SharedVars;
-
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -15,7 +14,6 @@ public final class JavaExample {
         public volatile Map<String, Object> status;
         public State(Client client) { super(client); }
     }
-
     private static void waitUntil(BooleanSupplier test, String description) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
@@ -24,16 +22,13 @@ public final class JavaExample {
         }
         throw new IllegalStateException("Timed out waiting for " + description);
     }
-
     public static void main(String[] args) throws Exception {
         try (Server server = new Server("pipeipc-example")) {
             server.start();
-
             try (Client first = new Client("pipeipc-example");
                  Client second = new Client("pipeipc-example")) {
                 first.connect();
                 second.connect();
-
                 try (State a = new State(first); State b = new State(second)) {
                     a.speed = 4.2;
                     a.enabled = true;
