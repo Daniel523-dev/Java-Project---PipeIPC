@@ -1,36 +1,62 @@
 import pipeipc.Client;
 import pipeipc.Server;
-import pipeipc.SharedObject;
+import pipeipc.SharedVars;
+import java.util.*;
 import java.util.concurrent.TimeUnit;
 
 public final class JavaExample {
-    public static final class State extends SharedObject {
-        public volatile double speed;
-        public volatile double heading;
-        public volatile boolean enabled;
-        public volatile String status = "Idle";
+    public static final class State extends SharedVars {
+        public volatile Map<String,Object> status;
+        public volatile String mode = "idle";
         public State(Client client) { super(client); }
+        public State(Client client, double pollInterval) { super(client, pollInterval); }
+    }
+
+    private static void waitUntil(java.util.function.BooleanSupplier test, String what) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < end) {
+            if (test.getAsBoolean()) return;
+            Thread.sleep(10);
+        }
+        throw new IllegalStateException("Timed out waiting for " + what);
     }
 
     public static void main(String[] args) throws Exception {
-        try (Server server = new Server("field-example")) {
+        try (Server server = new Server("pipeipc-example")) {
             server.start();
-            try (Client a = new Client("field-example"); Client b = new Client("field-example")) {
-                a.connect();
-                b.connect();
-                try (State first = new State(a); State second = new State(b)) {
-                    first.start();
-                    second.start();
-                    first.speed = 4.5;
-                    first.heading = 90.0;
-                    first.enabled = true;
-                    first.status = "Moving";
-                    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                    while (System.nanoTime() < end &&
-                        (second.speed != 4.5 || second.heading != 90.0 ||
-                         !second.enabled || !"Moving".equals(second.status))) Thread.sleep(5);
-                    System.out.println(second.speed + " " + second.heading + " " +
-                        second.enabled + " " + second.status);
+            try (Client first = new Client("pipeipc-example");
+                 Client second = new Client("pipeipc-example")) {
+                first.connect();
+                second.connect();
+                try (State a = new State(first); State b = new State(second)) {
+                    a.status = new LinkedHashMap<>();
+                    a.status.put("owner", "first");
+                    a.status.put("ready", true);
+                    waitUntil(() -> b.status != null && Boolean.TRUE.equals(b.status.get("ready")),
+                        "first client's shared-variable update");
+
+                    a.status.put("ready", false);
+                    a.status.put("history", new ArrayList<String>());
+                    ((List<String>)a.status.get("history")).add("started");
+                    a.status.put("labels", new LinkedHashSet<>(List.of("alpha")));
+                    ((Set<String>)a.status.get("labels")).add("beta");
+                    waitUntil(() -> b.status != null && Boolean.FALSE.equals(b.status.get("ready")) &&
+                        b.status.get("history") instanceof List &&
+                        ((List<?>)b.status.get("history")).contains("started") &&
+                        b.status.get("labels") instanceof Set &&
+                        ((Set<?>)b.status.get("labels")).contains("beta"),
+                        "nested map, list, and set mutations");
+
+                    a.status.put("owner", "second");
+                    a.status.put("items", new ArrayList<>(List.of(1, 2, 3)));
+                    waitUntil(() -> b.status != null && b.status.get("items") instanceof List &&
+                        ((List<?>)b.status.get("items")).size() == 3,
+                        "in-place nested list update");
+
+                    System.out.println("Shared variables: " + a.snapshot());
+                    System.out.println("Ready: " + a.is_ready());
+                    System.out.println("Revision: " + a.get_revision());
+                    System.out.println("Sync error: " + a.last_sync_error());
                 }
             }
         }
