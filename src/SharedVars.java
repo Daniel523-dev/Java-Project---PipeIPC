@@ -38,12 +38,15 @@ public class SharedVars implements AutoCloseable {
             .filter(f -> !f.isSynthetic())
             .toArray(Field[]::new);
         Set<String> names = new HashSet<>();
-        for (Field f : fields) {
-            if (!names.add(f.getName())) {
-                backend.close();
-                throw new IllegalArgumentException("Duplicate shared field: " + f.getName());
+        try {
+            for (Field f : fields) {
+                if (!names.add(f.getName()))
+                    throw new IllegalArgumentException("Duplicate shared field: " + f.getName());
+                validateField(f);
             }
-            validateField(f);
+        } catch (RuntimeException e) {
+            backend.close();
+            throw e;
         }
         watcher = new Thread(this::watch, "PipeIPC-SharedVars");
         watcher.setDaemon(true);
@@ -52,10 +55,12 @@ public class SharedVars implements AutoCloseable {
 
     private static void validateField(Field f) {
         Class<?> t = f.getType();
-        if (t == Object.class || t.isPrimitive() || Number.class.isAssignableFrom(t) ||
-            t == Boolean.class || t == String.class || t == byte[].class ||
-            Map.class.isAssignableFrom(t) || List.class.isAssignableFrom(t) ||
-            Set.class.isAssignableFrom(t)) return;
+        if (t == Object.class || t == boolean.class || t == byte.class || t == short.class ||
+            t == int.class || t == long.class || t == float.class || t == double.class ||
+            t == Boolean.class || t == Byte.class || t == Short.class || t == Integer.class ||
+            t == Long.class || t == Float.class || t == Double.class || t == String.class ||
+            t == byte[].class || Map.class.isAssignableFrom(t) ||
+            List.class.isAssignableFrom(t) || Set.class.isAssignableFrom(t)) return;
         throw new IllegalArgumentException("Unsupported shared field type: " +
             f.getName() + " (" + t.getName() + ")");
     }
@@ -86,12 +91,19 @@ public class SharedVars implements AutoCloseable {
                     f.set(this, copy(convert(remote.get(key), f.getType())));
                 } else {
                     Object value = copy(f.get(this));
-                    backend.set(key, value);
-                    remote.put(key, copy(value));
+                    // Java reference fields begin as null. Do not publish that
+                    // constructor default before application code initializes them.
+                    if (value != null || f.getType().isPrimitive()) {
+                        backend.set(key, value);
+                        remote.put(key, copy(value));
+                    }
                 }
             }
             baseline.clear();
             baseline.putAll(copyMap(remote));
+            for (Field f : fields)
+                if (!baseline.containsKey(f.getName()))
+                    baseline.put(f.getName(), copy(f.get(this)));
             present.clear();
             present.addAll(remote.keySet());
             seenRevision = backend.getRevision();
@@ -242,6 +254,7 @@ public class SharedVars implements AutoCloseable {
         return null;
     }
 
+    /** Python SharedVars.get(key, default=None). */
     public final Object get(String key) { return get(key, null); }
     public final Object get(String key, Object fallback) {
         Objects.requireNonNull(key, "key");
@@ -256,13 +269,13 @@ public class SharedVars implements AutoCloseable {
         }
     }
 
+    /** Python SharedVars.contains(key) / key in shared_vars. */
     public final boolean contains(String key) {
         Objects.requireNonNull(key, "key");
-        synchronized (syncLock) {
-            return present.contains(key) || backend.contains(key);
-        }
+        synchronized (syncLock) { return present.contains(key) || backend.contains(key); }
     }
 
+    /** Detached copy of the currently visible shared variables. */
     public final Map<String,Object> snapshot() {
         synchronized (syncLock) {
             Map<String,Object> values = copyMap(backend.snapshot());
@@ -306,16 +319,17 @@ public class SharedVars implements AutoCloseable {
         if (closed) throw new IllegalStateException("SharedVars is closed");
     }
 
-    @Override public final void close() {
+    @Override public void close() {
+        if (closed) return;
+        running.set(false);
+        Thread t = watcher;
+        if (t != null) t.interrupt();
+        if (t != null && t != Thread.currentThread()) {
+            try { t.join(); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
         synchronized (syncLock) {
             if (closed) return;
-            running.set(false);
-            Thread t = watcher;
-            if (t != null) t.interrupt();
-            if (t != null && t != Thread.currentThread()) {
-                try { t.join(); }
-                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-            }
             RuntimeException error = null;
             try { if (initialized) synchronizeOnce(); }
             catch (Exception e) {
