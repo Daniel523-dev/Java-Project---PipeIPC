@@ -8,7 +8,7 @@ public final class JavaExample {
     public static final class State extends SharedVars {
         public volatile Double speed;
         public volatile Boolean enabled;
-        public volatile String mode = "idle";
+        public volatile String mode;
         public volatile Map<String,Object> status;
         public State(Client client) { super(client); }
         public State(Client client, double pollIntervalSeconds) { super(client, pollIntervalSeconds); }
@@ -33,11 +33,12 @@ public final class JavaExample {
                 try (State a = new State(first); State b = new State(second)) {
                     a.speed = 0.0;
                     a.enabled = false;
+                    a.mode = "idle";
                     a.status = new LinkedHashMap<>();
                     a.status.put("owner", "first");
                     a.status.put("ready", true);
                     waitUntil(() -> b.speed != null && b.speed == 0.0 &&
-                        Boolean.FALSE.equals(b.enabled) && b.status != null &&
+                        Boolean.FALSE.equals(b.enabled) && "idle".equals(b.mode) && b.status != null &&
                         Boolean.TRUE.equals(b.status.get("ready")),
                         "initial direct-field update");
 
