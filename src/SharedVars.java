@@ -1,29 +1,330 @@
 package pipeipc;
-import java.util.Map;
-/** Internal key/value transport used by SharedObject. */
-public final class SharedVars implements AutoCloseable {
-    static { System.loadLibrary("pipeipc_jni"); }
-    private long handle;
-    public SharedVars(Client client) {
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Python pipeipc.SharedVars equivalent for Java.
+ * Extend this class and declare public mutable fields for shared variables.
+ * The change-detection thread starts automatically.
+ */
+public class SharedVars implements AutoCloseable {
+    private final SharedVarsBackend backend;
+    private final Field[] fields;
+    private final double pollInterval;
+    private final AtomicBoolean running = new AtomicBoolean(true);
+    private final Object syncLock = new Object();
+    private final Map<String,Object> baseline = new LinkedHashMap<>();
+    private final Set<String> present = new LinkedHashSet<>();
+    private volatile Thread watcher;
+    private volatile RuntimeException syncError;
+    private volatile boolean initialized;
+    private volatile boolean closed;
+    private volatile long seenRevision;
+
+    public SharedVars(Client client) { this(client, 0.01); }
+    public SharedVars(Client client, double pollInterval) {
         if (client == null) throw new NullPointerException("client");
-        handle = nativeCreate(client.nativeHandle());
-        if (handle == 0) throw new IllegalStateException("Could not create shared variables");
+        if (!(pollInterval > 0.0) || Double.isInfinite(pollInterval))
+            throw new IllegalArgumentException("pollInterval must be positive");
+        this.pollInterval = pollInterval;
+        backend = new SharedVarsBackend(client);
+        fields = Arrays.stream(getClass().getFields())
+            .filter(f -> !Modifier.isStatic(f.getModifiers()))
+            .filter(f -> !Modifier.isFinal(f.getModifiers()))
+            .filter(f -> !Modifier.isTransient(f.getModifiers()))
+            .filter(f -> !f.isSynthetic())
+            .toArray(Field[]::new);
+        Set<String> names = new HashSet<>();
+        for (Field f : fields) {
+            if (!names.add(f.getName())) {
+                backend.close();
+                throw new IllegalArgumentException("Duplicate shared field: " + f.getName());
+            }
+            validateField(f);
+        }
+        watcher = new Thread(this::watch, "PipeIPC-SharedVars");
+        watcher.setDaemon(true);
+        watcher.start();
     }
-    public synchronized void set(String key, Object value) { ensureOpen(); nativeWrite(handle, key, value); }
-    public synchronized Object get(String key) { ensureOpen(); return nativeRead(handle, key); }
-    public synchronized void delete(String key) { ensureOpen(); nativeDelete(handle, key); }
-    public synchronized boolean contains(String key) { ensureOpen(); return nativeContains(handle, key); }
-    @SuppressWarnings("unchecked")
-    public synchronized Map<String,Object> snapshot() { ensureOpen(); return (Map<String,Object>)nativeSnapshot(handle); }
-    private void ensureOpen() { if (handle == 0) throw new IllegalStateException("SharedVars is closed"); }
-    @Override public synchronized void close() {
-        if (handle != 0) { nativeClose(handle); handle = 0; }
+
+    private static void validateField(Field f) {
+        Class<?> t = f.getType();
+        if (t == Object.class || t.isPrimitive() || Number.class.isAssignableFrom(t) ||
+            t == Boolean.class || t == String.class || t == byte[].class ||
+            Map.class.isAssignableFrom(t) || List.class.isAssignableFrom(t) ||
+            Set.class.isAssignableFrom(t)) return;
+        throw new IllegalArgumentException("Unsupported shared field type: " +
+            f.getName() + " (" + t.getName() + ")");
     }
-    private static native long nativeCreate(long clientHandle);
-    private static native void nativeWrite(long handle, String key, Object value);
-    private static native Object nativeRead(long handle, String key);
-    private static native void nativeDelete(long handle, String key);
-    private static native boolean nativeContains(long handle, String key);
-    private static native Object nativeSnapshot(long handle);
-    private static native void nativeClose(long handle);
+
+    private void watch() {
+        while (running.get()) {
+            try {
+                Thread.sleep(Math.max(1L, (long)(pollInterval * 1000.0)));
+                if (!running.get()) break;
+                synchronized (syncLock) {
+                    if (!closed) synchronizeOnce();
+                }
+            } catch (InterruptedException e) {
+                if (!running.get()) break;
+            } catch (Exception e) {
+                syncError = e instanceof RuntimeException ? (RuntimeException)e :
+                    new IllegalStateException("Shared variable synchronization failed", e);
+            }
+        }
+    }
+
+    private void synchronizeOnce() throws ReflectiveOperationException {
+        Map<String,Object> remote = backend.snapshot();
+        if (!initialized) {
+            for (Field f : fields) {
+                String key = f.getName();
+                if (remote.containsKey(key)) {
+                    f.set(this, copy(convert(remote.get(key), f.getType())));
+                } else {
+                    Object value = copy(f.get(this));
+                    backend.set(key, value);
+                    remote.put(key, copy(value));
+                }
+            }
+            baseline.clear();
+            baseline.putAll(copyMap(remote));
+            present.clear();
+            present.addAll(remote.keySet());
+            seenRevision = backend.getRevision();
+            initialized = true;
+            syncError = null;
+            return;
+        }
+
+        Map<String,Object> current = readFields();
+        Set<String> dirty = new LinkedHashSet<>();
+        for (Field f : fields) {
+            String key = f.getName();
+            Object value = current.get(key);
+            if (!baseline.containsKey(key) || !same(value, baseline.get(key))) dirty.add(key);
+        }
+
+        long revision = backend.getRevision();
+        if (revision > seenRevision) {
+            remote = backend.snapshot();
+            for (Field f : fields) {
+                String key = f.getName();
+                if (dirty.contains(key)) continue;
+                if (remote.containsKey(key)) {
+                    Object value = copy(convert(remote.get(key), f.getType()));
+                    f.set(this, copy(value));
+                    baseline.put(key, copy(value));
+                    present.add(key);
+                } else if (present.contains(key)) {
+                    Object value = defaultValue(f.getType());
+                    f.set(this, value);
+                    baseline.put(key, copy(value));
+                    present.remove(key);
+                }
+            }
+            seenRevision = revision;
+        }
+
+        current = readFields();
+        for (Field f : fields) {
+            String key = f.getName();
+            Object value = current.get(key);
+            if (!baseline.containsKey(key) || !same(value, baseline.get(key))) {
+                backend.set(key, value);
+                baseline.put(key, copy(value));
+                present.add(key);
+            }
+        }
+        seenRevision = Math.max(seenRevision, backend.getRevision());
+        syncError = null;
+    }
+
+    private Map<String,Object> readFields() throws IllegalAccessException {
+        Map<String,Object> values = new LinkedHashMap<>();
+        for (Field f : fields) values.put(f.getName(), copy(f.get(this)));
+        return values;
+    }
+
+    private static Map<String,Object> copyMap(Map<String,Object> source) {
+        Map<String,Object> out = new LinkedHashMap<>();
+        source.forEach((k,v) -> out.put(k, copy(v)));
+        return out;
+    }
+
+    private static Object copy(Object value) {
+        if (value instanceof byte[]) return ((byte[])value).clone();
+        if (value instanceof Map<?,?>) {
+            Map<Object,Object> out = new LinkedHashMap<>();
+            ((Map<?,?>)value).forEach((k,v) -> out.put(k, copy(v)));
+            return out;
+        }
+        if (value instanceof List<?>) {
+            List<Object> out = new ArrayList<>();
+            for (Object v : (List<?>)value) out.add(copy(v));
+            return out;
+        }
+        if (value instanceof Set<?>) {
+            Set<Object> out = new LinkedHashSet<>();
+            for (Object v : (Set<?>)value) out.add(copy(v));
+            return out;
+        }
+        return value;
+    }
+
+    private static boolean same(Object a, Object b) {
+        if (a == b) return true;
+        if (a == null || b == null || a.getClass() != b.getClass()) return false;
+        if (a instanceof byte[]) return Arrays.equals((byte[])a, (byte[])b);
+        if (a instanceof Map<?,?>) {
+            Map<?,?> x = (Map<?,?>)a, y = (Map<?,?>)b;
+            if (!x.keySet().equals(y.keySet())) return false;
+            for (Object key : x.keySet()) if (!same(x.get(key), y.get(key))) return false;
+            return true;
+        }
+        if (a instanceof List<?>) {
+            List<?> x = (List<?>)a, y = (List<?>)b;
+            if (x.size() != y.size()) return false;
+            for (int i = 0; i < x.size(); i++) if (!same(x.get(i), y.get(i))) return false;
+            return true;
+        }
+        if (a instanceof Set<?>) {
+            Set<?> x = (Set<?>)a, y = (Set<?>)b;
+            if (x.size() != y.size()) return false;
+            List<Object> unmatched = new ArrayList<>(y);
+            outer: for (Object value : x) {
+                for (int i = 0; i < unmatched.size(); i++) {
+                    if (same(value, unmatched.get(i))) {
+                        unmatched.remove(i);
+                        continue outer;
+                    }
+                }
+                return false;
+            }
+            return unmatched.isEmpty();
+        }
+        if (a instanceof Double && Double.isNaN((Double)a) && Double.isNaN((Double)b)) return true;
+        if (a instanceof Float && Float.isNaN((Float)a) && Float.isNaN((Float)b)) return true;
+        return a.equals(b);
+    }
+
+    private static Object convert(Object value, Class<?> type) {
+        if (value == null) {
+            if (type.isPrimitive()) throw new IllegalStateException("Remote null for primitive " + type.getName());
+            return null;
+        }
+        if (type == Object.class || type.isInstance(value)) return value;
+        if (value instanceof Number) {
+            Number n = (Number)value;
+            if (type == byte.class || type == Byte.class) return n.byteValue();
+            if (type == short.class || type == Short.class) return n.shortValue();
+            if (type == int.class || type == Integer.class) return n.intValue();
+            if (type == long.class || type == Long.class) return n.longValue();
+            if (type == float.class || type == Float.class) return n.floatValue();
+            if (type == double.class || type == Double.class) return n.doubleValue();
+        }
+        throw new IllegalStateException("Remote value " + value.getClass().getName() +
+            " is incompatible with field " + type.getName());
+    }
+
+    private static Object defaultValue(Class<?> t) {
+        if (!t.isPrimitive()) return null;
+        if (t == boolean.class) return false;
+        if (t == byte.class) return (byte)0;
+        if (t == short.class) return (short)0;
+        if (t == int.class) return 0;
+        if (t == long.class) return 0L;
+        if (t == float.class) return 0F;
+        if (t == double.class) return 0D;
+        return null;
+    }
+
+    public final Object get(String key) { return get(key, null); }
+    public final Object get(String key, Object fallback) {
+        Objects.requireNonNull(key, "key");
+        synchronized (syncLock) {
+            for (Field f : fields) {
+                if (!f.getName().equals(key)) continue;
+                if (!present.contains(key)) return fallback;
+                try { return copy(f.get(this)); }
+                catch (IllegalAccessException e) { throw new IllegalStateException(e); }
+            }
+            return backend.contains(key) ? copy(backend.get(key)) : fallback;
+        }
+    }
+
+    public final boolean contains(String key) {
+        Objects.requireNonNull(key, "key");
+        synchronized (syncLock) {
+            return present.contains(key) || backend.contains(key);
+        }
+    }
+
+    public final Map<String,Object> snapshot() {
+        synchronized (syncLock) {
+            Map<String,Object> values = copyMap(backend.snapshot());
+            try {
+                for (Field f : fields) {
+                    String key = f.getName();
+                    if (present.contains(key)) values.put(key, copy(f.get(this)));
+                    else values.remove(key);
+                }
+            } catch (IllegalAccessException e) { throw new IllegalStateException(e); }
+            return values;
+        }
+    }
+
+    public final boolean is_ready() { return backend.isReady(); }
+    public final long get_revision() { return backend.getRevision(); }
+    public final RuntimeException last_sync_error() { return syncError; }
+    public final boolean isClosed() { return closed; }
+
+    /** Java has no 'del object.attribute'; this is its explicit equivalent. */
+    public final void delete(String key) {
+        Objects.requireNonNull(key, "key");
+        synchronized (syncLock) {
+            ensureOpen();
+            Field target = null;
+            for (Field f : fields) if (f.getName().equals(key)) { target = f; break; }
+            backend.delete(key);
+            if (target != null) {
+                try {
+                    Object value = defaultValue(target.getType());
+                    target.set(this, value);
+                    baseline.put(key, copy(value));
+                } catch (IllegalAccessException e) { throw new IllegalStateException(e); }
+                present.remove(key);
+            }
+            seenRevision = backend.getRevision();
+        }
+    }
+
+    private void ensureOpen() {
+        if (closed) throw new IllegalStateException("SharedVars is closed");
+    }
+
+    @Override public final void close() {
+        synchronized (syncLock) {
+            if (closed) return;
+            running.set(false);
+            Thread t = watcher;
+            if (t != null) t.interrupt();
+            if (t != null && t != Thread.currentThread()) {
+                try { t.join(); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+            RuntimeException error = null;
+            try { if (initialized) synchronizeOnce(); }
+            catch (Exception e) {
+                error = e instanceof RuntimeException ? (RuntimeException)e :
+                    new IllegalStateException("Final shared-state sync failed", e);
+            }
+            closed = true;
+            backend.close();
+            if (error != null) throw error;
+        }
+    }
 }
