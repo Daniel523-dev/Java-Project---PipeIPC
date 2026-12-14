@@ -120,7 +120,6 @@ extern "C" JNIEXPORT jlong JNICALL Java_pipeipc_Server_nativeCreate(JNIEnv*e,jcl
  catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());return 0;}
 }
 extern "C" JNIEXPORT void JNICALL Java_pipeipc_Server_nativeStart(JNIEnv*e,jclass,jlong h){try{server_ref(h).server.start();}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());}}
-extern "C" JNIEXPORT jboolean JNICALL Java_pipeipc_Server_nativeRunning(JNIEnv*e,jclass,jlong h){try{return server_ref(h).server.running()?JNI_TRUE:JNI_FALSE;}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());return JNI_FALSE;}}
 extern "C" JNIEXPORT void JNICALL Java_pipeipc_Server_nativeStop(JNIEnv*e,jclass,jlong h){try{server_ref(h).server.stop();}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());}}
 extern "C" JNIEXPORT void JNICALL Java_pipeipc_Server_nativeSend(JNIEnv*e,jclass,jlong h,jstring label,jobject value){try{server_ref(h).server.send(from_string(e,label),from_java(e,value));}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());}}
 extern "C" JNIEXPORT void JNICALL Java_pipeipc_Server_nativeClose(JNIEnv*,jclass,jlong h){delete reinterpret_cast<ServerPtr*>(h);}
@@ -131,7 +130,6 @@ extern "C" JNIEXPORT jlong JNICALL Java_pipeipc_Client_nativeCreate(JNIEnv*e,jcl
 extern "C" JNIEXPORT void JNICALL Java_pipeipc_Client_nativeConnect(JNIEnv*e,jclass,jlong h){try{client_ptr(h)->client.connect();}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());}}
 extern "C" JNIEXPORT void JNICALL Java_pipeipc_Client_nativeDisconnect(JNIEnv*e,jclass,jlong h){try{client_ptr(h)->client.disconnect();}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());}}
 extern "C" JNIEXPORT jboolean JNICALL Java_pipeipc_Client_nativeConnected(JNIEnv*e,jclass,jlong h){try{return client_ptr(h)->client.connected()?JNI_TRUE:JNI_FALSE;}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());return JNI_FALSE;}}
-extern "C" JNIEXPORT jstring JNICALL Java_pipeipc_Client_nativeId(JNIEnv*e,jclass,jlong h){try{auto id=client_ptr(h)->client.id();return e->NewStringUTF(id.c_str());}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());return nullptr;}}
 extern "C" JNIEXPORT void JNICALL Java_pipeipc_Client_nativeSend(JNIEnv*e,jclass,jlong h,jstring label,jobject value){try{client_ptr(h)->client.send(from_string(e,label),from_java(e,value));}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());}}
 extern "C" JNIEXPORT jobject JNICALL Java_pipeipc_Client_nativeRecv(JNIEnv*e,jclass,jlong h,jlong timeout){
  try{
@@ -145,18 +143,16 @@ extern "C" JNIEXPORT jobject JNICALL Java_pipeipc_Client_nativeRecv(JNIEnv*e,jcl
 extern "C" JNIEXPORT void JNICALL Java_pipeipc_Client_nativeOn(JNIEnv*e,jclass,jlong h,jstring label,jobject callback){try{set_message_listener(e,client_ptr(h)->client,from_string(e,label),callback);}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());}}
 extern "C" JNIEXPORT void JNICALL Java_pipeipc_Client_nativeOff(JNIEnv*e,jclass,jlong h,jstring label){try{client_ptr(h)->client.off(from_string(e,label));}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());}}
 extern "C" JNIEXPORT void JNICALL Java_pipeipc_Client_nativeClose(JNIEnv*,jclass,jlong h){delete reinterpret_cast<ClientPtr*>(h);}
-extern "C" JNIEXPORT jlong JNICALL Java_pipeipc_SharedVarsBackend_nativeCreate(JNIEnv*e,jclass,jlong client){
+extern "C" JNIEXPORT jlong JNICALL Java_pipeipc_SharedVars_nativeCreate(JNIEnv*e,jclass,jlong client){
  try{return reinterpret_cast<jlong>(new JavaSharedVarsHandle(client_ptr(client)));}
  catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());return 0;}
 }
-extern "C" JNIEXPORT void JNICALL Java_pipeipc_SharedVarsBackend_nativeWrite(JNIEnv*e,jclass,jlong h,jstring key,jobject value){try{vars_ref(h).vars.write(from_string(e,key),from_java(e,value));}catch(const std::exception&x){throw_java(e,"java/lang/IllegalArgumentException",x.what());}}
-extern "C" JNIEXPORT jobject JNICALL Java_pipeipc_SharedVarsBackend_nativeRead(JNIEnv*e,jclass,jlong h,jstring key){try{return to_java(e,vars_ref(h).vars.read(from_string(e,key)));}catch(const std::exception&x){throw_java(e,"java/lang/IllegalArgumentException",x.what());return nullptr;}}
-extern "C" JNIEXPORT void JNICALL Java_pipeipc_SharedVarsBackend_nativeDelete(JNIEnv*e,jclass,jlong h,jstring key){try{vars_ref(h).vars.erase(from_string(e,key));}catch(const std::exception&x){throw_java(e,"java/lang/IllegalArgumentException",x.what());}}
-extern "C" JNIEXPORT jboolean JNICALL Java_pipeipc_SharedVarsBackend_nativeContains(JNIEnv*e,jclass,jlong h,jstring key){try{return vars_ref(h).vars.contains(from_string(e,key))?JNI_TRUE:JNI_FALSE;}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());return JNI_FALSE;}}
-extern "C" JNIEXPORT jobject JNICALL Java_pipeipc_SharedVarsBackend_nativeSnapshot(JNIEnv*e,jclass,jlong h){
+extern "C" JNIEXPORT void JNICALL Java_pipeipc_SharedVars_nativeWrite(JNIEnv*e,jclass,jlong h,jstring key,jobject value){try{vars_ref(h).vars.write(from_string(e,key),from_java(e,value));}catch(const std::exception&x){throw_java(e,"java/lang/IllegalArgumentException",x.what());}}
+extern "C" JNIEXPORT jobject JNICALL Java_pipeipc_SharedVars_nativeRead(JNIEnv*e,jclass,jlong h,jstring key){try{return to_java(e,vars_ref(h).vars.read(from_string(e,key)));}catch(const std::exception&x){throw_java(e,"java/lang/IllegalArgumentException",x.what());return nullptr;}}
+extern "C" JNIEXPORT void JNICALL Java_pipeipc_SharedVars_nativeDelete(JNIEnv*e,jclass,jlong h,jstring key){try{vars_ref(h).vars.erase(from_string(e,key));}catch(const std::exception&x){throw_java(e,"java/lang/IllegalArgumentException",x.what());}}
+extern "C" JNIEXPORT jboolean JNICALL Java_pipeipc_SharedVars_nativeContains(JNIEnv*e,jclass,jlong h,jstring key){try{return vars_ref(h).vars.contains(from_string(e,key))?JNI_TRUE:JNI_FALSE;}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());return JNI_FALSE;}}
+extern "C" JNIEXPORT jobject JNICALL Java_pipeipc_SharedVars_nativeSnapshot(JNIEnv*e,jclass,jlong h){
  try{Dict values;for(auto&[k,v]:vars_ref(h).vars.snapshot())values.values.emplace(k,v);return to_java(e,Value(std::move(values)));}
  catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());return nullptr;}
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_pipeipc_SharedVarsBackend_nativeReady(JNIEnv*e,jclass,jlong h){try{return vars_ref(h).vars.ready()?JNI_TRUE:JNI_FALSE;}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());return JNI_FALSE;}}
-extern "C" JNIEXPORT jlong JNICALL Java_pipeipc_SharedVarsBackend_nativeRevision(JNIEnv*e,jclass,jlong h){try{return jlong(vars_ref(h).vars.revision());}catch(const std::exception&x){throw_java(e,"java/lang/IllegalStateException",x.what());return 0;}}
-extern "C" JNIEXPORT void JNICALL Java_pipeipc_SharedVarsBackend_nativeClose(JNIEnv*,jclass,jlong h){delete reinterpret_cast<JavaSharedVarsHandle*>(h);}
+extern "C" JNIEXPORT void JNICALL Java_pipeipc_SharedVars_nativeClose(JNIEnv*,jclass,jlong h){delete reinterpret_cast<JavaSharedVarsHandle*>(h);}

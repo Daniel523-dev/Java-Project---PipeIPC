@@ -9,8 +9,6 @@ public final class Server implements AutoCloseable {
     }
     public synchronized void start() { ensureOpen(); nativeStart(handle); }
     public synchronized void stop() { if (handle != 0) nativeStop(handle); }
-    public boolean running() { ensureOpen(); return nativeRunning(handle); }
-    public boolean isRunning() { return running(); }
     public void send(String label, Object value) { ensureOpen(); nativeSend(handle, label, value); }
     private void ensureOpen() { if (handle == 0) throw new IllegalStateException("Server is closed"); }
     @Override public synchronized void close() {
@@ -19,7 +17,6 @@ public final class Server implements AutoCloseable {
     private static native long nativeCreate(String name);
     private static native void nativeStart(long handle);
     private static native void nativeStop(long handle);
-    private static native boolean nativeRunning(long handle);
     private static native void nativeSend(long handle, String label, Object value);
     private static native void nativeClose(long handle);
 }
